@@ -1,0 +1,26 @@
+name: DLC hotfix installer
+
+on:
+  pull_request:
+    paths:
+      - MobilityAgent/hotfix_install.sh
+      - tests/hotfix_install.test.sh
+      - .github/workflows/hotfix-install.yml
+  push:
+    branches: [main]
+    paths:
+      - MobilityAgent/hotfix_install.sh
+      - tests/hotfix_install.test.sh
+      - .github/workflows/hotfix-install.yml
+
+permissions:
+  contents: read
+
+jobs:
+  driver-compatibility:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          bash -n MobilityAgent/hotfix_install.sh tests/hotfix_install.test.sh
+          bash tests/hotfix_install.test.sh
