@@ -203,6 +203,46 @@ get_driver_directory_for_sles()
     echo "${driver}" # return the driver directory
 }
 
+resolve_driver_path()
+{
+    local directory="${1%/*}" pattern="${1##*/}"
+    local candidate version selected=""
+    for candidate in "$directory"/involflt.ko*; do
+        [ -f "$candidate" ] || continue
+        version="${candidate##*/}"
+        # Match the existing kernel glob before the optional version suffix.
+        # shellcheck disable=SC2053
+        [[ "$version" == $pattern--version-* ]] || continue
+        version="${version#*--version-}"
+        [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+        [ -z "$selected" ] || return 1
+        selected="$candidate"
+    done
+    if [ -z "$selected" ]; then
+        for candidate in "$directory"/involflt.ko*; do
+            [ -f "$candidate" ] || continue
+            # shellcheck disable=SC2053 # The caller supplies the kernel glob.
+            [[ "${candidate##*/}" == $pattern ]] || continue
+            [[ "${candidate##*/}" != *--version-* ]] || continue
+            [ -z "$selected" ] || return 1
+            selected="$candidate"
+        done
+    fi
+    [ -n "$selected" ] || return 1
+    printf '%s\n' "$selected"
+}
+
+copy_filter_driver()
+{
+    local source
+    if ! source=$(resolve_driver_path "$1"); then
+        trace_log_message -q "No unique driver found for $1"
+        return 1
+    fi
+    trace_log_message -q "Copying $source to $2"
+    cp -f -- "$source" "$2"
+}
+
 copy_rhel10_drivers()
 {
     trace_log_message -q "Kernel dir = $k_dir"
@@ -231,7 +271,7 @@ copy_rhel10_drivers()
         trace_log_message -q "Not copying involflt driver to kernel $k_dir"
     else
         trace_log_message -q "Copying $drivers_file_dir/involflt.ko.${RHEL10_KVL}-${KERNEL_COPY_VERSION} ${k_dir}"
-        cp -f $drivers_file_dir/involflt.ko.${RHEL10_KVL}-${KERNEL_COPY_VERSION}* ${k_dir}/involflt.ko
+        copy_filter_driver "$drivers_file_dir/involflt.ko.${RHEL10_KVL}-${KERNEL_COPY_VERSION}*" "${k_dir}/involflt.ko"
         ret=$?
     fi
 
@@ -313,7 +353,7 @@ copy_rhel9_drivers()
         trace_log_message -q "Not copying involflt driver to kernel $k_dir"
     else
         trace_log_message -q "Copying $drivers_file_dir/involflt.ko.${RHEL9_KVL}-${KERNEL_COPY_VERSION} ${k_dir}"
-        cp -f $drivers_file_dir/involflt.ko.${RHEL9_KVL}-${KERNEL_COPY_VERSION}* ${k_dir}/involflt.ko
+        copy_filter_driver "$drivers_file_dir/involflt.ko.${RHEL9_KVL}-${KERNEL_COPY_VERSION}*" "${k_dir}/involflt.ko"
         ret=$?
     fi
 
@@ -407,7 +447,7 @@ copy_rhel8_drivers()
         trace_log_message -q "Not copying involflt driver to kernel $k_dir"
     else
         trace_log_message -q "Copying $drivers_file_dir/involflt.ko.${RHEL9_KVL}-${KERNEL_COPY_VERSION} ${k_dir}"
-        cp -f $drivers_file_dir/involflt.ko.${RHEL8_KVL}-${KERNEL_COPY_VERSION}* ${k_dir}/involflt.ko
+        copy_filter_driver "$drivers_file_dir/involflt.ko.${RHEL8_KVL}-${KERNEL_COPY_VERSION}*" "${k_dir}/involflt.ko"
         ret=$?
     fi
 
@@ -423,12 +463,12 @@ copy_rhel7_drivers()
     KERNEL_MINOR_VERSION=`echo ${k_dir} | cut -d"-" -f2 | cut -d"." -f1`
     if [ $KERNEL_MINOR_VERSION -lt "$RHEL7_KMV_U4" ]; then
         if [ $KERNEL_MINOR_VERSION -lt "$RHEL7_KMV_U3" ]; then
-            cp -f $drivers_file_dir/involflt.ko.${RHEL7_KVL}-${RHEL7_KMV_BASE}* ${k_dir}/involflt.ko
+            copy_filter_driver "$drivers_file_dir/involflt.ko.${RHEL7_KVL}-${RHEL7_KMV_BASE}*" "${k_dir}/involflt.ko"
         else
-            cp -f $drivers_file_dir/involflt.ko.${RHEL7_KVL}-${RHEL7_KMV_U3}* ${k_dir}/involflt.ko
+            copy_filter_driver "$drivers_file_dir/involflt.ko.${RHEL7_KVL}-${RHEL7_KMV_U3}*" "${k_dir}/involflt.ko"
         fi
     else
-        cp -f $drivers_file_dir/involflt.ko.${RHEL7_KVL}-${RHEL7_KMV_U4}* ${k_dir}/involflt.ko
+        copy_filter_driver "$drivers_file_dir/involflt.ko.${RHEL7_KVL}-${RHEL7_KMV_U4}*" "${k_dir}/involflt.ko"
     fi
 
     return $?
@@ -450,7 +490,7 @@ copy_rhel_drivers()
     elif [ "$OS" = "RHEL10-64" -o "$OS" = "OL10-64" ]; then
         copy_rhel10_drivers
     else
-        cp -f ${DEPLOY_DIR}/bin/involflt.ko.${RHEL6_KVL}*${SEP}${suffix} ${k_dir}/involflt.ko
+        copy_filter_driver "${DEPLOY_DIR}/bin/involflt.ko.${RHEL6_KVL}*${SEP}${suffix}" "${k_dir}/involflt.ko"
     fi
     local ret=$?
 
@@ -470,13 +510,14 @@ copy_uek_driver()
         echo $k_dir | grep -q "\-18" && kernel="${kernel}-1818" || kernel="${kernel}-1902"
     fi
     trace_log_message -q "Copying involflt.ko.${kernel}*uek.x86_64"
-    cp -f $drivers_file_dir/involflt.ko.${kernel}*uek.x86_64 ${k_dir}/involflt.ko
+    copy_filter_driver "$drivers_file_dir/involflt.ko.${kernel}*uek.x86_64" "${k_dir}/involflt.ko"
     local ret=$?
     if [ "${ret}" = "0" ]; then
         trace_log_message "Installed involflt.ko successfully under ${k_dir}"
     else
         trace_log_message "Could not install involflt.ko under ${k_dir}"
     fi
+    return "$ret"
 }
 
 copy_driver_file()
@@ -497,14 +538,8 @@ copy_driver_file()
             driver_dir_path=$(get_driver_directory_for_sles)
         fi
 
-        if [ -f $driver_dir_path/involflt.ko.${ker_ver} ]; then
-            trace_log_message -q "Copying $driver_dir_path/involflt.ko.${ker_ver} to ${k_dir}"
-            cp -f $driver_dir_path/involflt.ko.${ker_ver} ${k_dir}/involflt.ko
-            return 0
-        else
-            trace_log_message -q "Unable to find file $driver_dir_path/involflt.ko.${ker_ver}"
-            return 1
-        fi
+        copy_filter_driver "$driver_dir_path/involflt.ko.${ker_ver}" "${k_dir}/involflt.ko"
+        return $?
     fi
 }
 
